@@ -5,7 +5,7 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
-
+#include <immintrin.h>
 #define ELEMENT_TYPE float
 
 #define DEFAULT_MESH_WIDTH 2000
@@ -15,7 +15,7 @@
 
 #define STENCIL_WIDTH 3
 #define STENCIL_HEIGHT 3
-
+#define MR 8
 #define TOP_BOUNDARY_VALUE 10
 #define BOTTOM_BOUNDARY_VALUE 5
 #define LEFT_BOUNDARY_VALUE -10
@@ -394,6 +394,63 @@ static void write_mesh_to_file(FILE *file, const ELEMENT_TYPE *p_mesh, struct s_
         }
 }
 
+static void avx2_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings,ELEMENT_TYPE *p_temporary_mesh)
+{
+        const int margin_x = (STENCIL_WIDTH - 1) / 2;
+        const int margin_y = (STENCIL_HEIGHT - 1) / 2;
+        const int w = p_settings->mesh_width;
+        int x;
+        int y;
+        int i;
+
+        __m256 coeffs[STENCIL_HEIGHT * STENCIL_WIDTH];
+        for (i = 0; i < STENCIL_HEIGHT * STENCIL_WIDTH; i++)
+        {
+                coeffs[i] = _mm256_broadcast_ss(&stencil_coefs[i]);
+        }
+
+        for (y = margin_y; y < p_settings->mesh_height - margin_y; y++)
+        {
+                for (x = margin_x; x + MR - 1 < w - margin_x; x += MR)
+                {
+                        __m256 values = _mm256_loadu_ps(&p_mesh[y * w + x]);
+                        int stencil_x, stencil_y;
+                        for (stencil_y = 0; stencil_y < STENCIL_HEIGHT; stencil_y++)
+                        {
+                                for (stencil_x = 0; stencil_x < STENCIL_WIDTH; stencil_x++)
+                                {
+                                        __m256 neighbors = _mm256_loadu_ps(&p_mesh[(y + stencil_y - margin_y) * w + (x + stencil_x - margin_x)]);
+                                        values = _mm256_fmadd_ps(neighbors, coeffs[stencil_y * STENCIL_WIDTH + stencil_x], values);
+                                }
+                        }
+                        _mm256_storeu_ps(&p_temporary_mesh[y * w + x], values);
+                }
+
+                for (; x < w - margin_x; x++)
+                {
+                        ELEMENT_TYPE value = p_mesh[y * w + x];
+                        int stencil_x, stencil_y;
+                        for (stencil_y = 0; stencil_y < STENCIL_HEIGHT; stencil_y++)
+                        {
+                                for (stencil_x = 0; stencil_x < STENCIL_WIDTH; stencil_x++)
+                                {
+                                        value += p_mesh[(y + stencil_y - margin_y) * w + (x + stencil_x - margin_x)] * stencil_coefs[stencil_y * STENCIL_WIDTH + stencil_x];
+                                }
+                        }
+                        p_temporary_mesh[y * w + x] = value;
+                }
+        }
+
+        for (y = margin_y; y < p_settings->mesh_height - margin_y; y++)
+        {
+                for (x = margin_x; x < w - margin_x; x++)
+                {
+                        p_mesh[y * w + x] = p_temporary_mesh[y * w + x];
+                }
+        }
+
+}
+
 static void naive_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
 {
         const int margin_x = (STENCIL_WIDTH - 1) / 2;
@@ -432,9 +489,11 @@ static void naive_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settin
 static void run(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
 {
         int i;
+        ELEMENT_TYPE *p_temporary_mesh = malloc(p_settings->mesh_width * p_settings->mesh_height * sizeof(*p_mesh));
+
         for (i = 0; i < p_settings->nb_iterations; i++)
         {
-                naive_stencil_func(p_mesh, p_settings);
+                avx2_stencil_func(p_mesh, p_settings,p_temporary_mesh);
 
                 if (p_settings->enable_output)
                 {
@@ -457,6 +516,8 @@ static void run(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
                         printf("\n\n");
                 }
         }
+        free(p_temporary_mesh);
+
 }
 
 static int check(const ELEMENT_TYPE *p_mesh, ELEMENT_TYPE *p_mesh_copy, struct s_settings *p_settings)
