@@ -38,11 +38,18 @@ enum e_initial_mesh_type
         initial_mesh_random = 2
 };
 
+enum e_stencil_type
+{
+        stencil_naive = 1,
+        stencil_avx2 = 2
+};
+
 struct s_settings
 {
         int mesh_width;
         int mesh_height;
         enum e_initial_mesh_type initial_mesh_type;
+        enum e_stencil_type stencil_type;
         int nb_iterations;
         int nb_repeat;
         int enable_output;
@@ -72,6 +79,7 @@ static void usage(void)
         fprintf(stderr, "    --mesh-width  MESH_WIDTH\n");
         fprintf(stderr, "    --mesh-height MESH_HEIGHT\n");
         fprintf(stderr, "    --initial-mesh <zero|random>\n");
+        fprintf(stderr, "    --stencil <naive|avx2>\n");
         fprintf(stderr, "    --nb-iterations NB_ITERATIONS\n");
         fprintf(stderr, "    --nb-repeat NB_REPEAT\n");
         fprintf(stderr, "    --output\n");
@@ -91,6 +99,7 @@ static void init_settings(struct s_settings **pp_settings)
         p_settings->mesh_width = DEFAULT_MESH_WIDTH;
         p_settings->mesh_height = DEFAULT_MESH_HEIGHT;
         p_settings->initial_mesh_type = initial_mesh_zero;
+        p_settings->stencil_type = stencil_avx2;
         p_settings->nb_iterations = DEFAULT_NB_ITERATIONS;
         p_settings->nb_repeat = DEFAULT_NB_REPEAT;
         p_settings->enable_verbose = 0;
@@ -151,6 +160,27 @@ static void parse_cmd_line(int argc, char *argv[], struct s_settings *p_settings
                         else
                         {
                                 fprintf(stderr, "invalid initial mesh type\n");
+                                exit(EXIT_FAILURE);
+                        }
+                }
+                else if (strcmp(argv[i], "--stencil") == 0)
+                {
+                        i++;
+                        if (i >= argc)
+                        {
+                                usage();
+                        }
+                        if (strcmp(argv[i], "naive") == 0)
+                        {
+                                p_settings->stencil_type = stencil_naive;
+                        }
+                        else if (strcmp(argv[i], "avx2") == 0)
+                        {
+                                p_settings->stencil_type = stencil_avx2;
+                        }
+                        else
+                        {
+                                fprintf(stderr, "invalid stencil type\n");
                                 exit(EXIT_FAILURE);
                         }
                 }
@@ -451,14 +481,13 @@ static void avx2_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_setting
 
 }
 
-static void naive_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
+static void naive_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings, ELEMENT_TYPE *p_temporary_mesh)
 {
         const int margin_x = (STENCIL_WIDTH - 1) / 2;
         const int margin_y = (STENCIL_HEIGHT - 1) / 2;
         int x;
         int y;
 
-        ELEMENT_TYPE *p_temporary_mesh = malloc(p_settings->mesh_width * p_settings->mesh_height * sizeof(*p_mesh));
         for (x = margin_x; x < p_settings->mesh_width - margin_x; x++)
         {
                 for (y = margin_y; y < p_settings->mesh_height - margin_y; y++)
@@ -486,14 +515,31 @@ static void naive_stencil_func(ELEMENT_TYPE *p_mesh, struct s_settings *p_settin
         }
 }
 
+typedef void (*stencil_func_t)(ELEMENT_TYPE *, struct s_settings *, ELEMENT_TYPE *);
+
+static stencil_func_t get_stencil_func(struct s_settings *p_settings)
+{
+        switch (p_settings->stencil_type)
+        {
+        case stencil_naive:
+                return naive_stencil_func;
+        case stencil_avx2:
+                return avx2_stencil_func;
+        default:
+                PRINT_ERROR("invalid stencil type");
+        }
+        return NULL;
+}
+
 static void run(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
 {
         int i;
+        stencil_func_t stencil_func = get_stencil_func(p_settings);
         ELEMENT_TYPE *p_temporary_mesh = malloc(p_settings->mesh_width * p_settings->mesh_height * sizeof(*p_mesh));
 
         for (i = 0; i < p_settings->nb_iterations; i++)
         {
-                avx2_stencil_func(p_mesh, p_settings,p_temporary_mesh);
+                stencil_func(p_mesh, p_settings, p_temporary_mesh);
 
                 if (p_settings->enable_output)
                 {
@@ -523,9 +569,10 @@ static void run(ELEMENT_TYPE *p_mesh, struct s_settings *p_settings)
 static int check(const ELEMENT_TYPE *p_mesh, ELEMENT_TYPE *p_mesh_copy, struct s_settings *p_settings)
 {
         int i;
+        ELEMENT_TYPE *p_temporary_mesh = malloc(p_settings->mesh_width * p_settings->mesh_height * sizeof(*p_mesh_copy));
         for (i = 0; i < p_settings->nb_iterations; i++)
         {
-                naive_stencil_func(p_mesh_copy, p_settings);
+                naive_stencil_func(p_mesh_copy, p_settings, p_temporary_mesh);
 
                 if (p_settings->enable_output)
                 {
@@ -548,6 +595,7 @@ static int check(const ELEMENT_TYPE *p_mesh, ELEMENT_TYPE *p_mesh_copy, struct s
                         printf("\n\n");
                 }
         }
+        free(p_temporary_mesh);
 
         int check = 0;
         int x;
