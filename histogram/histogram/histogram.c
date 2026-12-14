@@ -419,12 +419,71 @@ static void naive_compute_histogram(const ELEMENT_TYPE *array, int *histogram, s
         free(bounds);
 }
 
+static void direct_compute_histogram(const ELEMENT_TYPE *array, int *histogram, struct s_settings *p_settings)
+{
+        memset(histogram, 0, p_settings->nb_bins * sizeof(*histogram));
+
+        const int nb_bins = p_settings->nb_bins;
+        const ELEMENT_TYPE offset = p_settings->lower_bound;
+        const ELEMENT_TYPE scale = p_settings->upper_bound - p_settings->lower_bound;
+
+        ELEMENT_TYPE *bounds = malloc((nb_bins + 1) * sizeof(*bounds));
+        if (bounds == NULL)
+        {
+                PRINT_ERROR("memory allocation failed");
+        }
+        bounds[0] = offset;
+        int j;
+        for (j = 0; j < nb_bins; j++)
+        {
+                bounds[j + 1] = offset + (j + 1) * scale / nb_bins;
+        }
+
+        const ELEMENT_TYPE factor = nb_bins / scale;
+
+        int i;
+        for (i = 0; i < p_settings->array_len; i++)
+        {
+                ELEMENT_TYPE value = array[i];
+
+                if (value < bounds[0] || value >= bounds[nb_bins])
+                {
+                        continue;
+                }
+
+                int b = (int)((value - offset) * factor);
+                if (b < 0)
+                {
+                        b = 0;
+                }
+                else if (b >= nb_bins)
+                {
+                        b = nb_bins - 1;
+                }
+
+                while (b > 0 && value < bounds[b])
+                {
+                        b--;
+                }
+                while (b < nb_bins - 1 && value >= bounds[b + 1])
+                {
+                        b++;
+                }
+
+                histogram[b]++;
+        }
+        free(bounds);
+}
+
 static void run(const ELEMENT_TYPE *array, int *run_histogram, struct s_settings *p_settings)
 {
         switch (p_settings->version)
         {
         case 0:
                 naive_compute_histogram(array, run_histogram, p_settings);
+                break;
+        case 1:
+                direct_compute_histogram(array, run_histogram, p_settings);
                 break;
         default:
                 fprintf(stderr, "unknown version: %d\n", p_settings->version);
@@ -453,15 +512,7 @@ static void run(const ELEMENT_TYPE *array, int *run_histogram, struct s_settings
 
 static int check(const ELEMENT_TYPE *array, int *check_histogram, const int *run_histogram, struct s_settings *p_settings)
 {
-        switch (p_settings->version)
-        {
-        case 0:
-                naive_compute_histogram(array, check_histogram, p_settings);
-                break;
-        default:
-                fprintf(stderr, "unknown version: %d\n", p_settings->version);
-                exit(EXIT_FAILURE);
-        }
+        naive_compute_histogram(array, check_histogram, p_settings);
 
         if (p_settings->enable_output)
         {
