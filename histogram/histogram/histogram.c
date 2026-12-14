@@ -26,6 +26,7 @@ struct s_settings
         int nb_repeat;
         int enable_output;
         int enable_verbose;
+        int version;
 };
 
 #define PRINT_ERROR(MSG)                                                    \
@@ -55,6 +56,7 @@ static void usage(void)
         fprintf(stderr, "    --nb-repeat NB_REPEAT\n");
         fprintf(stderr, "    --output\n");
         fprintf(stderr, "    --verbose\n");
+        fprintf(stderr, "    --version VERSION (0 = naive)\n");
         fprintf(stderr, "\n");
         exit(EXIT_FAILURE);
 }
@@ -74,6 +76,7 @@ static void init_settings(struct s_settings **pp_settings)
         p_settings->nb_repeat = DEFAULT_NB_REPEAT;
         p_settings->enable_verbose = 0;
         p_settings->enable_output = 0;
+        p_settings->version = 0;
         *pp_settings = p_settings;
 }
 
@@ -158,6 +161,21 @@ static void parse_cmd_line(int argc, char *argv[], struct s_settings *p_settings
                                 exit(EXIT_FAILURE);
                         }
                         p_settings->nb_repeat = value;
+                }
+                else if (strcmp(argv[i], "--version") == 0)
+                {
+                        i++;
+                        if (i >= argc)
+                        {
+                                usage();
+                        }
+                        int value = atoi(argv[i]);
+                        if (value < 0)
+                        {
+                                fprintf(stderr, "invalid VERSION argument\n");
+                                exit(EXIT_FAILURE);
+                        }
+                        p_settings->version = value;
                 }
                 else if (strcmp(argv[i], "--output") == 0)
                 {
@@ -332,12 +350,12 @@ static void write_histogram_to_file(FILE *file, const int *histogram, struct s_s
 
 static void print_settings_csv_header(void)
 {
-        printf("array_len,nb_bins,nb_repeat");
+        printf("version,array_len,nb_bins,nb_repeat");
 }
 
 static void print_settings_csv(struct s_settings *p_settings)
 {
-        printf("%d,%d,%d", p_settings->array_len, p_settings->nb_bins, p_settings->nb_repeat);
+        printf("%d,%d,%d,%d", p_settings->version, p_settings->array_len, p_settings->nb_bins, p_settings->nb_repeat);
 }
 
 static void print_results_csv_header(void)
@@ -403,7 +421,15 @@ static void naive_compute_histogram(const ELEMENT_TYPE *array, int *histogram, s
 
 static void run(const ELEMENT_TYPE *array, int *run_histogram, struct s_settings *p_settings)
 {
-        naive_compute_histogram(array, run_histogram, p_settings);
+        switch (p_settings->version)
+        {
+        case 0:
+                naive_compute_histogram(array, run_histogram, p_settings);
+                break;
+        default:
+                fprintf(stderr, "unknown version: %d\n", p_settings->version);
+                exit(EXIT_FAILURE);
+        }
 
         if (p_settings->enable_output)
         {
@@ -427,7 +453,15 @@ static void run(const ELEMENT_TYPE *array, int *run_histogram, struct s_settings
 
 static int check(const ELEMENT_TYPE *array, int *check_histogram, const int *run_histogram, struct s_settings *p_settings)
 {
-        naive_compute_histogram(array, check_histogram, p_settings);
+        switch (p_settings->version)
+        {
+        case 0:
+                naive_compute_histogram(array, check_histogram, p_settings);
+                break;
+        default:
+                fprintf(stderr, "unknown version: %d\n", p_settings->version);
+                exit(EXIT_FAILURE);
+        }
 
         if (p_settings->enable_output)
         {
