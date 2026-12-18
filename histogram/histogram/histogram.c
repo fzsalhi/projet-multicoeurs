@@ -6,6 +6,7 @@
 #include <time.h>
 #include <unistd.h>
 #include <omp.h>
+#include "histogram_cuda.h"
 
 #define ELEMENT_TYPE float
 
@@ -609,6 +610,12 @@ static void run(const ELEMENT_TYPE *array, int *run_histogram, struct s_settings
                 break;
         case 3:
                 openmp_atomic_compute_histogram(array, run_histogram, p_settings);
+                break;
+        case 4:
+                cuda_compute_histogram(array, run_histogram, p_settings->array_len, p_settings->nb_bins, p_settings->lower_bound, p_settings->upper_bound, 0);
+                break;
+        case 5:
+                cuda_compute_histogram(array, run_histogram, p_settings->array_len, p_settings->nb_bins, p_settings->lower_bound, p_settings->upper_bound, 1);
                 break;
         default:
                 fprintf(stderr, "unknown version: %d\n", p_settings->version);
